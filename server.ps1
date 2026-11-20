@@ -271,34 +271,33 @@ function Convert-ToJpeg {
         [int]$Quality
     )
 
-    $decoder = [System.Windows.Media.Imaging.BitmapDecoder]::Create(
-        [Uri]::new($Path),
-        [System.Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,
-        [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-    )
-    $frame = $decoder.Frames[0]
-    $scale = [Math]::Min(1.0, $MaxDimension / [Math]::Max($frame.PixelWidth, $frame.PixelHeight))
-
-    $bitmap = New-Object System.Windows.Media.Imaging.TransformedBitmap
-    $bitmap.BeginInit()
-    $bitmap.Source = $frame
-    $bitmap.Transform = New-Object System.Windows.Media.ScaleTransform($scale, $scale)
-    $bitmap.EndInit()
-
-    $encoder = New-Object System.Windows.Media.Imaging.JpegBitmapEncoder
-    $encoder.QualityLevel = $Quality
-    $encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
-
-    $stream = New-Object System.IO.MemoryStream
+    $source = [System.IO.File]::OpenRead($Path)
+    $output = New-Object System.IO.MemoryStream
     try {
-        $encoder.Save($stream)
-        return ,$stream.ToArray()
+        $frame = (Open-Decoder $source).Frames[0]
+        $width = $frame.PixelWidth
+        $height = $frame.PixelHeight
+        $source.Position = 0
+
+        # Let the codec decode straight to the target size (JPEG can skip most of the work)
+        # instead of decoding full resolution and scaling afterwards.
+        $bitmap = New-Object System.Windows.Media.Imaging.BitmapImage
+        $bitmap.BeginInit()
+        $bitmap.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
+        $bitmap.StreamSource = $source
+        if ($width -ge $height) { $bitmap.DecodePixelWidth = [Math]::Min($MaxDimension, $width) }
+        else { $bitmap.DecodePixelHeight = [Math]::Min($MaxDimension, $height) }
+        $bitmap.EndInit()
+
+        $encoder = New-Object System.Windows.Media.Imaging.JpegBitmapEncoder
+        $encoder.QualityLevel = $Quality
+        $encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($bitmap))
+        $encoder.Save($output)
+        return ,$output.ToArray()
     }
     finally {
-        $stream.Dispose()
-        $bitmap = $null
-        $frame = $null
-        $decoder = $null
+        $output.Dispose()
+        $source.Dispose()
     }
 }
 
