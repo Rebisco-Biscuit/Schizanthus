@@ -87,6 +87,17 @@ function Get-CachePath {
     return Join-Path $Directory ("{0}-{1}{2}" -f $Id, $key, $Extension)
 }
 
+function Open-Decoder {
+    param([System.IO.Stream]$Stream)
+
+    # DelayCreation + no caching reads only headers/metadata instead of decoding every pixel.
+    return [System.Windows.Media.Imaging.BitmapDecoder]::Create(
+        $Stream,
+        [System.Windows.Media.Imaging.BitmapCreateOptions]::DelayCreation,
+        [System.Windows.Media.Imaging.BitmapCacheOption]::None
+    )
+}
+
 function Convert-Rational {
     param($Value)
 
@@ -188,13 +199,9 @@ function Get-PhotoMetadata {
         catch { }
     }
 
-    $decoder = [System.Windows.Media.Imaging.BitmapDecoder]::Create(
-        [Uri]::new($Photo.FullName),
-        [System.Windows.Media.Imaging.BitmapCreateOptions]::PreservePixelFormat,
-        [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad
-    )
-
+    $stream = [System.IO.File]::OpenRead($Photo.FullName)
     try {
+        $decoder = Open-Decoder $stream
         $frame = $decoder.Frames[0]
         $metadata = $frame.Metadata
 
@@ -253,7 +260,7 @@ function Get-PhotoMetadata {
         return [pscustomobject]$details
     }
     finally {
-        if ($null -ne $decoder) { $decoder = $null }
+        $stream.Dispose()
     }
 }
 
