@@ -48,6 +48,23 @@ for ($i = 0; $i -lt $photos.Count; $i++) {
     }
 }
 
+# Remove cache entries for photos that were deleted, changed, or generated with old settings.
+$expected = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+foreach ($base in $cacheBases) {
+    [void]$expected.Add("$base.jpg")
+    [void]$expected.Add("$base.json")
+}
+$freed = 0L
+foreach ($directory in @($thumbnailCache, $previewCache, $metadataCache)) {
+    foreach ($file in Get-ChildItem -LiteralPath $directory -File) {
+        if (-not $expected.Contains($file.Name)) {
+            $freed += $file.Length
+            Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
+}
+if ($freed -gt 0) { Write-Host ('Cleaned up {0:N1} MB of stale cache' -f ($freed / 1MB)) }
+
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://127.0.0.1:$Port/")
