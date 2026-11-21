@@ -24,6 +24,30 @@ $photos = @(
         Sort-Object LastWriteTime -Descending
 )
 
+# Cache files are keyed by file name + size + write time, not by list position,
+# so adding a photo doesn't invalidate (and duplicate) the whole cache.
+$sha1 = [System.Security.Cryptography.SHA1]::Create()
+$cacheBases = @(
+    foreach ($photo in $photos) {
+        $hash = $sha1.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($photo.Name.ToLowerInvariant()))
+        $nameKey = -join ($hash[0..7] | ForEach-Object { $_.ToString('x2') })
+        '{0}-{1}-{2}' -f $nameKey, $photo.Length, $photo.LastWriteTimeUtc.Ticks
+    }
+)
+$sha1.Dispose()
+
+# One-time migration from the old "<index>-<size>-<ticks>" names so existing thumbnails are kept.
+for ($i = 0; $i -lt $photos.Count; $i++) {
+    $oldBase = '{0}-{1}-{2}' -f $i, $photos[$i].Length, $photos[$i].LastWriteTimeUtc.Ticks
+    foreach ($pair in @(@($thumbnailCache, '.jpg'), @($metadataCache, '.json'))) {
+        $old = Join-Path $pair[0] ($oldBase + $pair[1])
+        $new = Join-Path $pair[0] ($cacheBases[$i] + $pair[1])
+        if ((Test-Path -LiteralPath $old) -and -not (Test-Path -LiteralPath $new)) {
+            Move-Item -LiteralPath $old -Destination $new
+        }
+    }
+}
+
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $listener = New-Object System.Net.HttpListener
 $listener.Prefixes.Add("http://127.0.0.1:$Port/")
@@ -68,13 +92,6 @@ function Get-Photo {
     return $photos[$index]
 }
 
-function Get-PhotoCacheKey {
-    param([System.IO.FileInfo]$Photo)
-
-    # Include both size and UTC write time so changed files get fresh cache entries.
-    return '{0}-{1}' -f $Photo.Length, $Photo.LastWriteTimeUtc.Ticks
-}
-
 function Get-CachePath {
     param(
         [string]$Directory,
@@ -83,8 +100,7 @@ function Get-CachePath {
         [string]$Extension
     )
 
-    $key = Get-PhotoCacheKey $Photo
-    return Join-Path $Directory ("{0}-{1}{2}" -f $Id, $key, $Extension)
+    return Join-Path $Directory ($cacheBases[$Id] + $Extension)
 }
 
 function Open-Decoder {
