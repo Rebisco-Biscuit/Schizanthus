@@ -2,171 +2,256 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#111111">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0c0c0d">
   <title>Photos</title>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
   <style>
     :root {
       color-scheme: dark;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #111;
-      color: #f5f5f7;
+      --bg: #0c0c0d;
+      --surface: #161618;
+      --surface-2: #1f1f22;
+      --line: #2a2a2e;
+      --text: #f5f5f7;
+      --muted: #9a9aa0;
+      --accent: #8ab4ff;
+      --glass: rgb(36 36 40 / 72%);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", sans-serif;
       font-synthesis: none;
+      -webkit-font-smoothing: antialiased;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; min-width: 280px; min-height: 100vh; }
+    html { background: var(--bg); color: var(--text); }
+    body { margin: 0; min-width: 280px; min-height: 100vh; background: var(--bg); }
+    button { font: inherit; color: inherit; }
+
+    /* ---------- Library ---------- */
     .topbar {
-      position: sticky; z-index: 1; top: 0;
-      padding: 18px max(16px, calc((100vw - 1200px) / 2));
-      background: rgb(17 17 17 / 94%);
-      border-bottom: 1px solid #2b2b2d;
-      backdrop-filter: blur(18px);
+      position: sticky; z-index: 3; top: 0;
+      background: rgb(12 12 13 / 82%);
+      -webkit-backdrop-filter: saturate(160%) blur(20px); backdrop-filter: saturate(160%) blur(20px);
+      border-bottom: 1px solid var(--line);
     }
-    .heading {
-      display: flex; align-items: baseline; justify-content: space-between;
-      gap: 12px; max-width: 1200px; margin: 0 auto;
+    .topbar-inner {
+      display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+      max-width: 1440px; margin: 0 auto; padding: 16px 20px;
     }
-    h1 { margin: 0; font-size: clamp(22px, 5vw, 30px); letter-spacing: -.04em; }
-    #count { color: #a1a1a6; font-size: 14px; }
-    main { max-width: 1200px; margin: 0 auto; padding: 3px; }
-    .grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; }
+    h1 { margin: 0; font-size: clamp(20px, 4vw, 26px); font-weight: 700; letter-spacing: -.02em; }
+    #count { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+    main { max-width: 1440px; margin: 0 auto; padding: 0 20px 56px; }
+
+    /* Off-screen months skip layout/paint entirely, which keeps big libraries smooth. */
+    .month { content-visibility: auto; contain-intrinsic-size: auto 640px; }
+    .month-header { display: flex; align-items: baseline; gap: 10px; padding: 28px 2px 12px; }
+    .month-header h2 { margin: 0; font-size: 17px; font-weight: 600; letter-spacing: -.01em; }
+    .month-header span { color: var(--muted); font-size: 13px; }
+
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; }
     .tile {
       position: relative; display: block; overflow: hidden; padding: 0;
-      aspect-ratio: 1; border: 0; background: #222; cursor: pointer;
+      aspect-ratio: 1; border: 0; border-radius: 4px; background: var(--surface-2); cursor: pointer;
     }
-    .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
-    .tile:focus-visible { z-index: 1; outline: 2px solid #fff; outline-offset: -3px; }
-    .message { padding: 64px 20px; color: #a1a1a6; text-align: center; }
+    .tile img {
+      display: block; width: 100%; height: 100%; object-fit: cover;
+      opacity: 0; transition: opacity .3s ease, transform .35s ease;
+    }
+    .tile img.loaded { opacity: 1; }
+    .tile::after {
+      content: ""; position: absolute; inset: 0; pointer-events: none;
+      background: rgb(255 255 255 / 0); transition: background .2s;
+    }
+    .tile:hover img.loaded { transform: scale(1.04); }
+    .tile:hover::after { background: rgb(255 255 255 / 6%); }
+    .tile:focus-visible { z-index: 1; outline: 2px solid var(--text); outline-offset: 2px; }
+    .tile.failed { background: linear-gradient(135deg, #29292b, #171719); }
+    .message { padding: 80px 20px; color: var(--muted); text-align: center; }
+
+    /* ---------- Viewer ---------- */
     .viewer[hidden] { display: none; }
     .viewer {
-      position: fixed; z-index: 2; inset: 0;
+      position: fixed; z-index: 10; inset: 0;
       display: grid; grid-template-columns: minmax(0, 1fr) 340px;
-      background: #080808;
+      background: #050505;
     }
-    .photo-stage {
-      position: relative; display: grid; grid-template-rows: minmax(0, 1fr);
+    .viewer.info-hidden { grid-template-columns: minmax(0, 1fr); }
+    .viewer.info-hidden .info { display: none; }
+
+    .stage {
+      position: relative; display: grid; place-items: center;
+      grid-template: minmax(0, 1fr) / minmax(0, 1fr);
       min-width: 0; min-height: 0; overflow: hidden;
-      place-items: center; padding: 20px;
+      padding: 68px 76px 28px; touch-action: pan-y;
     }
-    /* Keep the image inside the available stage without cropping either axis. */
-    .photo-stage img {
-      display: block; width: auto; height: auto;
-      min-width: 0; min-height: 0; max-width: 100%; max-height: 100%;
-      object-fit: contain; object-position: center;
+    /* The image box fills the stage so the small thumbnail placeholder is scaled to the
+       same size as the full preview, then swapped in place without a layout jump. */
+    .stage img {
+      display: block; width: 100%; height: 100%; object-fit: contain;
+      user-select: none; -webkit-user-drag: none;
+      transition: filter .25s ease;
     }
-    .preview-error { position: absolute; color: #a1a1a6; text-align: center; }
-    .close, .step {
-      position: absolute; display: grid; width: 42px; height: 42px;
-      place-items: center; border: 0; border-radius: 50%;
-      background: #29292b; color: white; font-size: 24px; cursor: pointer;
+    .stage img.low { filter: blur(8px); }
+    .stage.loading::before {
+      content: ""; position: absolute; z-index: 2; top: 0; left: 0; height: 2px; width: 40%;
+      background: linear-gradient(90deg, transparent, var(--accent), transparent);
+      animation: sweep 1.1s ease-in-out infinite;
     }
-    .close {
-      top: 16px; left: 16px; z-index: 1;
-      background: rgba(41, 41, 43, .72);
-      -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px);
-      box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
-      transition: background .15s;
+    @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+    .preview-error {
+      position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%);
+      margin: 0; padding: 8px 14px; border-radius: 999px;
+      background: var(--glass); color: var(--muted); font-size: 13px; white-space: nowrap;
     }
-    .close:hover { background: rgba(70, 70, 73, .9); }
-    .step { top: 50%; transform: translateY(-50%); }
+
+    .toolbar {
+      position: absolute; z-index: 3; top: 0; left: 0; right: 0;
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 14px 16px; pointer-events: none;
+    }
+    .toolbar > * { pointer-events: auto; }
+    #position { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
+    .round {
+      display: grid; width: 40px; height: 40px; place-items: center; padding: 0;
+      border: 0; border-radius: 50%; background: var(--glass); color: var(--text); cursor: pointer;
+      -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+      box-shadow: 0 2px 12px rgb(0 0 0 / 35%);
+      transition: background .15s, opacity .15s;
+    }
+    .round:hover { background: rgb(70 70 75 / 90%); }
+    .round:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
+    .round svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+    #info-toggle[aria-pressed="true"] { background: var(--text); color: #111; }
+    .step { position: absolute; z-index: 3; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; }
     .previous { left: 16px; } .next { right: 16px; }
-    .step:disabled { opacity: .35; cursor: default; }
-    .close:focus-visible, .step:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+    .step:disabled { opacity: 0; pointer-events: none; }
+
     .info {
-      overflow: auto; padding: 26px 22px;
-      border-left: 1px solid #2b2b2d; background: #171719;
+      overflow: auto; padding: 24px 22px;
+      border-left: 1px solid var(--line); background: var(--surface);
     }
-    .info h2 { overflow-wrap: anywhere; margin: 0 0 6px; font-size: 16px; }
-    .info p { margin: 0 0 22px; color: #a1a1a6; font-size: 13px; }
-    .info h3 { margin: 24px 0 12px; font-size: 13px; color: #f5f5f7; }
-    .info dl { display: grid; grid-template-columns: 1fr auto; gap: 13px 12px; margin: 0; font-size: 13px; }
-    .info dt { color: #a1a1a6; }
-    .info dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
-    .loading { color: #a1a1a6; }
-    .map-link {
-      display: inline-flex; align-items: center; gap: 7px; margin-top: 13px;
-      color: #9fc5ff; font-size: 13px; text-decoration: none;
+    .info h2 { overflow-wrap: anywhere; margin: 0 0 4px; font-size: 16px; font-weight: 600; }
+    #photo-date { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+    .info h3 {
+      margin: 26px 0 10px; color: var(--muted);
+      font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
     }
-    .map-link:hover { text-decoration: underline; }
-    .location-note { color: #a1a1a6; font-size: 12px; line-height: 1.5; }
+    .info dl { display: grid; grid-template-columns: auto 1fr; margin: 0; font-size: 13px; }
+    .info dt, .info dd { padding: 9px 0; border-bottom: 1px solid var(--line); }
+    .info dt { padding-right: 12px; color: var(--muted); }
+    .info dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+    .info dl > :nth-last-child(-n + 2) { border-bottom: 0; }
+    .location-note { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
     #photo-map {
-      width: 100%; height: 220px; margin-top: 12px;
-      overflow: hidden; border: 1px solid #38383b; border-radius: 10px;
-      background: #242426;
+      width: 100%; height: 220px; margin-top: 12px; overflow: hidden;
+      border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2);
     }
-    .map-attribution { margin-top: 7px !important; font-size: 10px !important; }
+    #photo-map.map-fallback { display: grid; place-items: center; padding: 12px; color: var(--muted); font-size: 12px; text-align: center; }
+    .map-attribution { margin-top: 8px; font-size: 10px; }
+    .skeleton { height: 13px; margin: 14px 0; border-radius: 4px; background: var(--surface-2); animation: pulse 1.2s ease-in-out infinite; }
+    .skeleton:nth-child(2n) { width: 70%; }
+    @keyframes pulse { 50% { opacity: .45; } }
+
     @media (max-width: 760px) {
-      .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      main { padding: 0 2px 40px; }
+      .topbar-inner { padding: 14px 14px; }
+      .month-header { padding: 22px 12px 10px; }
+      .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px; }
+      .tile { border-radius: 0; }
       .viewer { display: flex; flex-direction: column; }
-      .photo-stage { flex: 1; min-height: 0; padding: 12px; }
+      .stage { flex: 1; padding: 60px 8px 12px; }
+      .step { display: none; }
       .info {
-        flex: none; max-height: 42vh; padding: 18px 20px max(20px, env(safe-area-inset-bottom));
-        border-top: 1px solid #2b2b2d; border-left: 0;
+        flex: none; max-height: 42vh;
+        padding: 18px 18px max(20px, env(safe-area-inset-bottom));
+        border-top: 1px solid var(--line); border-left: 0;
       }
-      .info p { margin-bottom: 14px; }
-      .close { top: 10px; right: 10px; }
-      .previous { left: 8px; } .next { right: 8px; }
+      .toolbar { padding: max(10px, env(safe-area-inset-top)) 10px 10px; }
     }
-    @media (max-width: 360px) {
-      .grid { gap: 2px; } .info dl { gap: 11px 8px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before { transition: none !important; animation: none !important; }
     }
   </style>
 </head>
 <body>
   <header class="topbar">
-    <div class="heading">
+    <div class="topbar-inner">
       <h1>KK_SG</h1>
       <span id="count" aria-live="polite">Loading photos…</span>
     </div>
   </header>
   <main>
-    <div id="grid" class="grid" aria-label="Photos"></div>
+    <div id="library"></div>
     <p id="message" class="message" role="status" hidden></p>
   </main>
 
   <section id="viewer" class="viewer" role="dialog" aria-modal="true" aria-label="Photo preview" hidden>
-    <div class="photo-stage">
-      <button id="close" class="close" type="button" aria-label="Close preview">×</button>
-      <button id="previous" class="step previous" type="button" aria-label="Previous photo">‹</button>
+    <div id="stage" class="stage">
+      <div class="toolbar">
+        <button id="close" class="round" type="button" aria-label="Close preview" title="Close (Esc)">
+          <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+        <span id="position"></span>
+        <button id="info-toggle" class="round" type="button" aria-label="Photo information" aria-pressed="true" title="Info (I)">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></svg>
+        </button>
+      </div>
+      <button id="previous" class="round step previous" type="button" aria-label="Previous photo">
+        <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
       <img id="preview" alt="">
-      <p id="preview-error" class="preview-error" role="status" hidden>Preview unavailable.</p>
-      <button id="next" class="step next" type="button" aria-label="Next photo">›</button>
+      <p id="preview-error" class="preview-error" role="status" hidden></p>
+      <button id="next" class="round step next" type="button" aria-label="Next photo">
+        <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+      </button>
     </div>
     <aside class="info" aria-live="polite">
       <h2 id="photo-name"></h2>
-      <p id="photo-date" class="loading">Loading details…</p>
+      <p id="photo-date"></p>
       <div id="metadata"></div>
     </aside>
   </section>
 
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
   <script>
-    const grid = document.querySelector('#grid');
-    const count = document.querySelector('#count');
-    const message = document.querySelector('#message');
-    const viewer = document.querySelector('#viewer');
-    const preview = document.querySelector('#preview');
-    const previewError = document.querySelector('#preview-error');
-    const photoName = document.querySelector('#photo-name');
-    const photoDate = document.querySelector('#photo-date');
-    const metadata = document.querySelector('#metadata');
+    const $ = selector => document.querySelector(selector);
+    const library = $('#library');
+    const count = $('#count');
+    const message = $('#message');
+    const viewer = $('#viewer');
+    const stage = $('#stage');
+    const preview = $('#preview');
+    const previewError = $('#preview-error');
+    const photoName = $('#photo-name');
+    const photoDate = $('#photo-date');
+    const metadata = $('#metadata');
+    const position = $('#position');
+    const infoToggle = $('#info-toggle');
 
     let photos = [];
     let selected = -1;
     let returnFocus = null;
     let detailsController = null;
+    let loadToken = 0;
+    let photoMap = null;
     const detailsCache = new Map();
 
-    function formatDate(value) {
-      if (!value) return 'Date unavailable';
+    const thumbUrl = photo => `/thumb/${photo.id}?v=${encodeURIComponent(photo.version)}`;
+    const photoUrl = photo => `/photo/${photo.id}?v=${encodeURIComponent(photo.version)}`;
+
+    // ---------- Formatting ----------
+    const dateTimeFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    const monthFormat = new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' });
+
+    function parseDate(value) {
+      if (!value) return null;
       const match = value.match(/^(\d{4}):(\d{2}):(\d{2})\s*(.*)$/);
       const date = match
         ? new Date(`${match[1]}-${match[2]}-${match[3]}T${match[4] || '00:00:00'}`)
         : new Date(value);
-      return Number.isNaN(date.getTime())
-        ? value
-        : new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(date);
+      return Number.isNaN(date.getTime()) ? null : date;
+    }
+
+    function formatDate(value) {
+      const date = parseDate(value);
+      return date ? dateTimeFormat.format(date) : null;
     }
 
     function formatBytes(bytes) {
@@ -190,179 +275,322 @@
       return Number.isInteger(result) ? `${result}` : `${Number(result.toFixed(2))}`;
     }
 
-    function appendRow(dl, label, value) {
-      if (value === null || value === undefined || value === '') return;
-      const term = document.createElement('dt');
-      const detail = document.createElement('dd');
-      term.textContent = label;
-      detail.textContent = value;
-      dl.append(term, detail);
+    function buildList(rows) {
+      const dl = document.createElement('dl');
+      for (const [label, value] of rows) {
+        if (value === null || value === undefined || value === '') continue;
+        const term = document.createElement('dt');
+        const detail = document.createElement('dd');
+        term.textContent = label;
+        detail.textContent = value;
+        dl.append(term, detail);
+      }
+      return dl;
     }
 
-    let photoMap = null;
-    let photoMarker = null;
+    function heading(text) {
+      const h3 = document.createElement('h3');
+      h3.textContent = text;
+      return h3;
+    }
+
+    // ---------- Map (Leaflet is only downloaded the first time a GPS photo is opened) ----------
+    let leafletPromise = null;
+    function loadLeaflet() {
+      if (window.L) return Promise.resolve(window.L);
+      leafletPromise ??= new Promise((resolve, reject) => {
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css';
+        css.integrity = 'sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=';
+        css.crossOrigin = '';
+        const script = document.createElement('script');
+        script.src = 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js';
+        script.integrity = 'sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=';
+        script.crossOrigin = '';
+        script.onload = () => resolve(window.L);
+        script.onerror = () => { leafletPromise = null; reject(new Error('Leaflet failed to load')); };
+        document.head.append(css, script);
+      });
+      return leafletPromise;
+    }
+
+    function destroyMap() {
+      if (photoMap) { photoMap.remove(); photoMap = null; }
+    }
+
+    function showMap(container, latitude, longitude) {
+      loadLeaflet().then(L => {
+        if (!container.isConnected) return;
+        destroyMap();
+        photoMap = L.map(container, { scrollWheelZoom: false }).setView([latitude, longitude], 15);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+          maxZoom: 19,
+          attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
+        }).addTo(photoMap);
+        L.marker([latitude, longitude]).addTo(photoMap)
+          .bindPopup(`${latitude.toFixed(6)}, ${longitude.toFixed(6)}`);
+        requestAnimationFrame(() => photoMap && photoMap.invalidateSize());
+      }).catch(() => {
+        if (!container.isConnected) return;
+        container.classList.add('map-fallback');
+        container.textContent = 'Map could not be loaded. Coordinates are shown above.';
+      });
+    }
+
+    // ---------- Info panel ----------
+    function showSkeleton() {
+      metadata.replaceChildren(heading('Photo information'));
+      for (let i = 0; i < 6; i++) {
+        const line = document.createElement('div');
+        line.className = 'skeleton';
+        metadata.append(line);
+      }
+    }
 
     function showMetadata(data, photo) {
-      const taken = data.dateTaken ? formatDate(data.dateTaken) : null;
-      const rows = [
-        ['Taken', taken === 'Date unavailable' ? null : taken],
-        ['Camera', data.model || data.camera],
+      const taken = formatDate(data.dateTaken);
+      photoDate.textContent = taken || formatDate(photo.modified) || '';
+
+      const camera = data.model
+        ? (data.camera && !data.model.startsWith(data.camera) ? `${data.camera} ${data.model}` : data.model)
+        : data.camera;
+      const details = buildList([
+        ['Taken', taken],
+        ['Camera', camera],
         ['Dimensions', data.width && data.height ? `${data.width} × ${data.height}` : null],
         ['File size', formatBytes(photo.size)],
         ['ISO', data.iso],
-        ['Aperture', data.aperture ? `f/${formatRational(data.aperture)}` : null],
-        ['Exposure', data.exposure ? `${formatRational(data.exposure)} sec` : null],
+        ['Aperture', data.aperture ? `ƒ/${formatRational(data.aperture)}` : null],
+        ['Exposure', data.exposure ? `${formatRational(data.exposure)} s` : null],
         ['Focal length', data.focalLength ? `${formatRational(data.focalLength)} mm` : null],
         ['35 mm equiv.', data.focalLength35mm ? `${data.focalLength35mm} mm` : null],
         ['Modified', formatDate(photo.modified)]
-      ];
+      ]);
 
-      const details = document.createElement('dl');
-      rows.filter(([, value]) => value !== null && value !== undefined && value !== '')
-        .forEach(([label, value]) => appendRow(details, label, value));
-
-      metadata.replaceChildren();
-      const detailsHeading = document.createElement('h3');
-      detailsHeading.textContent = 'Photo information';
-      metadata.append(detailsHeading, details);
-
-      const locationHeading = document.createElement('h3');
-      locationHeading.textContent = 'Location';
-      metadata.append(locationHeading);
+      destroyMap();
+      metadata.replaceChildren(heading('Photo information'), details, heading('Location'));
 
       const latitude = Number(data.latitude);
       const longitude = Number(data.longitude);
-      const hasGps = data.latitude !== null && data.latitude !== undefined &&
-        data.longitude !== null && data.longitude !== undefined &&
+      const hasGps = data.latitude != null && data.longitude != null &&
         Number.isFinite(latitude) && Number.isFinite(longitude) &&
         Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180;
 
-      if (hasGps) {
-        const coordinates = document.createElement('dl');
-        appendRow(coordinates, 'Latitude', `${Math.abs(latitude).toFixed(6)}° ${latitude < 0 ? 'S' : 'N'}`);
-        appendRow(coordinates, 'Longitude', `${Math.abs(longitude).toFixed(6)}° ${longitude < 0 ? 'W' : 'E'}`);
-        const map = document.createElement('div');
-        map.id = 'photo-map';
-        map.setAttribute('role', 'application');
-        map.setAttribute('aria-label', 'Map showing where this photo was taken');
-        const attribution = document.createElement('p');
-        attribution.className = 'location-note map-attribution';
-        attribution.textContent = 'Map data © OpenStreetMap contributors';
-        metadata.append(coordinates, map, attribution);
-
-        if (window.L) {
-          if (photoMap) {
-            photoMap.remove();
-            photoMap = null;
-            photoMarker = null;
-          }
-          photoMap = L.map(map, { scrollWheelZoom: false, zoomControl: true }).setView([latitude, longitude], 15);
-          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-            maxZoom: 19,
-            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors'
-          }).addTo(photoMap);
-          photoMarker = L.marker([latitude, longitude]).addTo(photoMap)
-            .bindPopup(`${latitude.toFixed(6)}, ${longitude.toFixed(6)}`);
-          requestAnimationFrame(() => photoMap && photoMap.invalidateSize());
-        } else {
-          map.textContent = 'Map library could not be loaded. Coordinates are shown above.';
-          map.style.display = 'grid';
-          map.style.placeItems = 'center';
-          map.style.padding = '12px';
-          map.style.color = '#a1a1a6';
-          map.style.fontSize = '12px';
-        }
-      } else {
+      if (!hasGps) {
         const note = document.createElement('p');
         note.className = 'location-note';
         note.textContent = 'No GPS coordinates found in this photo.';
         metadata.append(note);
-        if (photoMap) {
-          photoMap.remove();
-          photoMap = null;
-          photoMarker = null;
-        }
+        return;
       }
 
-      photoDate.textContent = taken && taken !== 'Date unavailable' ? 'Photo details' : formatDate(photo.modified);
-      photoDate.classList.remove('loading');
+      const coordinates = buildList([
+        ['Latitude', `${Math.abs(latitude).toFixed(6)}° ${latitude < 0 ? 'S' : 'N'}`],
+        ['Longitude', `${Math.abs(longitude).toFixed(6)}° ${longitude < 0 ? 'W' : 'E'}`]
+      ]);
+      const map = document.createElement('div');
+      map.id = 'photo-map';
+      map.setAttribute('role', 'application');
+      map.setAttribute('aria-label', 'Map showing where this photo was taken');
+      const attribution = document.createElement('p');
+      attribution.className = 'location-note map-attribution';
+      attribution.textContent = 'Map data © OpenStreetMap contributors';
+      metadata.append(coordinates, map, attribution);
+      showMap(map, latitude, longitude);
     }
 
+    async function loadDetails(photo, index) {
+      if (detailsController) detailsController.abort();
+      const cached = detailsCache.get(photo.id);
+      if (cached) { showMetadata(cached, photo); return; }
+
+      detailsController = new AbortController();
+      showSkeleton();
+      try {
+        const response = await fetch(`/api/photos/${photo.id}`, { signal: detailsController.signal });
+        if (!response.ok) throw new Error('Photo details could not be loaded.');
+        const data = await response.json();
+        detailsCache.set(photo.id, data);
+        if (selected === index) showMetadata(data, photo);
+      } catch (error) {
+        if (error.name !== 'AbortError' && selected === index) {
+          metadata.replaceChildren();
+          photoDate.textContent = 'Photo details could not be loaded.';
+        }
+      }
+    }
+
+    // ---------- Viewer ----------
     function preloadPhoto(index) {
       if (index < 0 || index >= photos.length) return;
       const image = new Image();
-      image.src = `/photo/${photos[index].id}?v=${encodeURIComponent(photos[index].version)}`;
+      image.decoding = 'async';
+      image.src = photoUrl(photos[index]);
     }
 
-    async function openPhoto(index) {
+    function showPreview(photo, index) {
+      const token = ++loadToken;
+      previewError.hidden = true;
+      preview.hidden = false;
+      preview.alt = photo.name;
+
+      // Show the already-cached thumbnail instantly, then swap in the full image once decoded.
+      preview.classList.add('low');
+      preview.src = thumbUrl(photo);
+      stage.classList.add('loading');
+
+      const full = new Image();
+      full.decoding = 'async';
+      full.src = photoUrl(photo);
+      full.decode().then(() => {
+        if (token !== loadToken) return;
+        preview.src = full.src;
+        preview.classList.remove('low');
+        stage.classList.remove('loading');
+        // Neighbours are fetched only after the current photo, so they never compete with it.
+        preloadPhoto(index + 1);
+        preloadPhoto(index - 1);
+      }).catch(() => {
+        if (token !== loadToken) return;
+        stage.classList.remove('loading');
+        preview.classList.remove('low');
+        const hasThumb = preview.complete && preview.naturalWidth > 0;
+        preview.hidden = !hasThumb;
+        previewError.textContent = hasThumb ? 'Full-size preview unavailable — showing thumbnail.' : 'Preview unavailable.';
+        previewError.hidden = false;
+      });
+    }
+
+    function openPhoto(index) {
       if (index < 0 || index >= photos.length) return;
-      if (viewer.hidden) returnFocus = document.activeElement;
+      const opening = viewer.hidden;
+      if (opening) returnFocus = document.activeElement;
 
       selected = index;
       const photo = photos[index];
-      document.querySelector('#previous').disabled = index === 0;
-      document.querySelector('#next').disabled = index === photos.length - 1;
+      $('#previous').disabled = index === 0;
+      $('#next').disabled = index === photos.length - 1;
+      position.textContent = `${index + 1} of ${photos.length}`;
+      photoName.textContent = photo.name;
+      photoDate.textContent = formatDate(photo.modified) || '';
       viewer.hidden = false;
       document.body.style.overflow = 'hidden';
-      preview.hidden = false;
-      previewError.hidden = true;
-      preview.src = `/photo/${photo.id}?v=${encodeURIComponent(photo.version)}`;
-      preview.alt = photo.name;
-      photoName.textContent = photo.name;
-      photoDate.textContent = 'Loading details…';
-      photoDate.classList.add('loading');
-      metadata.replaceChildren();
 
-      if (detailsController) detailsController.abort();
-      detailsController = new AbortController();
-      const controller = detailsController;
-      const requestedId = photo.id;
-
-      try {
-        const cached = detailsCache.get(photo.id);
-        let data = cached;
-        if (!data) {
-          const response = await fetch(`/api/photos/${photo.id}`, { signal: controller.signal });
-          if (!response.ok) throw new Error('Photo details could not be loaded.');
-          data = await response.json();
-          detailsCache.set(photo.id, data);
-        }
-        if (selected === index && photos[selected]?.id === requestedId) showMetadata(data, photo);
-      } catch (error) {
-        if (error.name !== 'AbortError' && selected === index) {
-          photoDate.textContent = 'Photo details could not be loaded.';
-          photoDate.classList.remove('loading');
-        }
-      }
-
-      preloadPhoto(index - 1);
-      preloadPhoto(index + 1);
-      document.querySelector('#close').focus();
+      showPreview(photo, index);
+      loadDetails(photo, index);
+      if (opening) $('#close').focus();
     }
 
     function closePhoto() {
       if (detailsController) detailsController.abort();
+      loadToken++;
+      destroyMap();
       viewer.hidden = true;
       preview.removeAttribute('src');
+      stage.classList.remove('loading');
       document.body.style.overflow = '';
       selected = -1;
-      if (returnFocus instanceof HTMLElement) returnFocus.focus();
+      if (returnFocus instanceof HTMLElement) returnFocus.focus({ preventScroll: true });
       returnFocus = null;
     }
 
-    document.querySelector('#close').addEventListener('click', closePhoto);
-    preview.addEventListener('error', () => {
-      preview.hidden = true;
-      previewError.hidden = false;
-    });
-    document.querySelector('#previous').addEventListener('click', () => openPhoto(selected - 1));
-    document.querySelector('#next').addEventListener('click', () => openPhoto(selected + 1));
-    viewer.addEventListener('click', event => { if (event.target === viewer) closePhoto(); });
+    function step(delta) {
+      const next = selected + delta;
+      if (next >= 0 && next < photos.length) openPhoto(next);
+    }
+
+    function setInfoVisible(visible) {
+      viewer.classList.toggle('info-hidden', !visible);
+      infoToggle.setAttribute('aria-pressed', String(visible));
+      try { localStorage.setItem('info-visible', visible ? '1' : '0'); } catch { }
+      if (visible && photoMap) requestAnimationFrame(() => photoMap && photoMap.invalidateSize());
+    }
+    try { if (localStorage.getItem('info-visible') === '0') setInfoVisible(false); } catch { }
+
+    $('#close').addEventListener('click', closePhoto);
+    $('#previous').addEventListener('click', () => step(-1));
+    $('#next').addEventListener('click', () => step(1));
+    infoToggle.addEventListener('click', () => setInfoVisible(viewer.classList.contains('info-hidden')));
     document.addEventListener('keydown', event => {
-      if (viewer.hidden) return;
+      if (viewer.hidden || event.altKey || event.ctrlKey || event.metaKey) return;
       if (event.key === 'Escape') closePhoto();
-      if (event.key === 'ArrowLeft' && selected > 0) openPhoto(selected - 1);
-      if (event.key === 'ArrowRight' && selected < photos.length - 1) openPhoto(selected + 1);
+      else if (event.key === 'ArrowLeft') step(-1);
+      else if (event.key === 'ArrowRight') step(1);
+      else if (event.key === 'i' || event.key === 'I') setInfoVisible(viewer.classList.contains('info-hidden'));
+    });
+
+    // Swipe left/right on touch screens.
+    let touchStart = null;
+    stage.addEventListener('touchstart', event => {
+      touchStart = event.touches.length === 1 ? { x: event.touches[0].clientX, y: event.touches[0].clientY } : null;
+    }, { passive: true });
+    stage.addEventListener('touchend', event => {
+      if (!touchStart) return;
+      const dx = event.changedTouches[0].clientX - touchStart.x;
+      const dy = event.changedTouches[0].clientY - touchStart.y;
+      touchStart = null;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) step(dx < 0 ? 1 : -1);
+    }, { passive: true });
+
+    // ---------- Library ----------
+    function createTile(photo, index) {
+      const button = document.createElement('button');
+      button.className = 'tile';
+      button.type = 'button';
+      button.dataset.index = index;
+      button.setAttribute('aria-label', `${photo.name}, ${formatDate(photo.modified) || ''}`);
+
+      const image = document.createElement('img');
+      image.alt = '';
+      image.loading = 'lazy';
+      image.decoding = 'async';
+      image.addEventListener('load', () => image.classList.add('loaded'), { once: true });
+      image.addEventListener('error', () => { image.remove(); button.classList.add('failed'); }, { once: true });
+      image.src = thumbUrl(photo);
+      button.append(image);
+      return button;
+    }
+
+    function renderLibrary() {
+      // Photos arrive newest first; group them into month sections.
+      const fragment = document.createDocumentFragment();
+      let currentKey = null;
+      let grid = null;
+      let countLabel = null;
+      let monthCount = 0;
+
+      photos.forEach((photo, index) => {
+        const date = parseDate(photo.modified);
+        const key = date ? `${date.getFullYear()}-${date.getMonth()}` : 'unknown';
+        if (key !== currentKey) {
+          if (countLabel) countLabel.textContent = `${monthCount}`;
+          currentKey = key;
+          monthCount = 0;
+          const section = document.createElement('section');
+          section.className = 'month';
+          const header = document.createElement('div');
+          header.className = 'month-header';
+          const title = document.createElement('h2');
+          title.textContent = date ? monthFormat.format(date) : 'Unknown date';
+          countLabel = document.createElement('span');
+          header.append(title, countLabel);
+          grid = document.createElement('div');
+          grid.className = 'grid';
+          section.append(header, grid);
+          fragment.append(section);
+        }
+        grid.append(createTile(photo, index));
+        monthCount++;
+      });
+      if (countLabel) countLabel.textContent = `${monthCount}`;
+      library.replaceChildren(fragment);
+    }
+
+    // One delegated listener instead of one per tile.
+    library.addEventListener('click', event => {
+      const tile = event.target.closest('.tile');
+      if (tile) openPhoto(Number(tile.dataset.index));
     });
 
     async function loadPhotos() {
@@ -370,36 +598,13 @@
         const response = await fetch('/api/photos');
         if (!response.ok) throw new Error('The photo folder could not be read.');
         photos = await response.json();
-        count.textContent = `${photos.length} ${photos.length === 1 ? 'photo' : 'photos'}`;
+        count.textContent = `${photos.length.toLocaleString()} ${photos.length === 1 ? 'photo' : 'photos'}`;
         if (!photos.length) {
           message.textContent = 'No supported photos found in this folder.';
           message.hidden = false;
           return;
         }
-
-        // Build the grid once, but let the browser defer image decoding/loading.
-        const fragment = document.createDocumentFragment();
-        photos.forEach((photo, index) => {
-          const button = document.createElement('button');
-          button.className = 'tile';
-          button.type = 'button';
-          button.setAttribute('aria-label', `${photo.name}, ${formatDate(photo.modified)}`);
-
-          const image = document.createElement('img');
-          image.src = `/thumb/${photo.id}?v=${encodeURIComponent(photo.version)}`;
-          image.alt = '';
-          image.loading = 'lazy';
-          image.decoding = 'async';
-          image.addEventListener('error', () => {
-            image.removeAttribute('src');
-            image.style.background = 'linear-gradient(135deg, #29292b, #171719)';
-          }, { once: true });
-
-          button.append(image);
-          button.addEventListener('click', () => openPhoto(index));
-          fragment.append(button);
-        });
-        grid.replaceChildren(fragment);
+        renderLibrary();
       } catch (error) {
         count.textContent = 'Unable to load';
         message.textContent = error.message;
