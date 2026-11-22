@@ -1,6 +1,8 @@
 param(
     [string]$PhotoDirectory = 'D:\Album\KK_SG',
-    [int]$Port = 8765
+    [int]$Port = 8765,
+    # Converted HEIC/TIFF previews are capped at this size on disk; oldest are evicted first.
+    [int]$PreviewCacheMB = 512
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,6 +25,10 @@ $photos = @(
         Where-Object { $photoExtensions -contains $_.Extension.ToLowerInvariant() } |
         Sort-Object LastWriteTime -Descending
 )
+
+$previewMaxDimension = 2560
+$previewQuality = 85
+$previewSuffix = "-p$previewMaxDimension"
 
 # Cache files are keyed by file name + size + write time, not by list position,
 # so adding a photo doesn't invalidate (and duplicate) the whole cache.
@@ -53,6 +59,7 @@ $expected = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComp
 foreach ($base in $cacheBases) {
     [void]$expected.Add("$base.jpg")
     [void]$expected.Add("$base.json")
+    [void]$expected.Add("$base$previewSuffix.jpg")
 }
 $freed = 0L
 foreach ($directory in @($thumbnailCache, $previewCache, $metadataCache)) {
@@ -118,6 +125,21 @@ function Get-CachePath {
     )
 
     return Join-Path $Directory ($cacheBases[$Id] + $Extension)
+}
+
+function Limit-PreviewCache {
+    $limit = [int64]$PreviewCacheMB * 1MB
+    $files = @(Get-ChildItem -LiteralPath $previewCache -File | Sort-Object LastWriteTimeUtc)
+    $total = ($files | Measure-Object Length -Sum).Sum
+    if ($total -le $limit) { return }
+
+    # Trim to 90% so we don't evict on every single new preview.
+    $target = [int64]($limit * 0.9)
+    foreach ($file in $files) {
+        if ($total -le $target) { break }
+        $total -= $file.Length
+        Remove-Item -LiteralPath $file.FullName -Force -ErrorAction SilentlyContinue
+    }
 }
 
 function Open-Decoder {
@@ -356,13 +378,19 @@ function Get-PreviewBytes {
 
     $extension = $Photo.Extension.ToLowerInvariant()
     if ($extension -in @('.heic', '.heif', '.tif', '.tiff')) {
-        $cacheFile = Get-CachePath $previewCache $Id $Photo '.jpg'
-        if (-not (Test-Path -LiteralPath $cacheFile -PathType Leaf)) {
-            $bytes = Convert-ToJpeg -Path $Photo.FullName -MaxDimension 4096 -Quality 92
+        $cacheFile = Get-CachePath $previewCache $Id $Photo "$previewSuffix.jpg"
+        if (Test-Path -LiteralPath $cacheFile -PathType Leaf) {
+            # Mark as recently used so the size cap evicts older previews first.
+            try { [System.IO.File]::SetLastWriteTimeUtc($cacheFile, [DateTime]::UtcNow) } catch { }
+            $bytes = [System.IO.File]::ReadAllBytes($cacheFile)
+        }
+        else {
+            $bytes = Convert-ToJpeg -Path $Photo.FullName -MaxDimension $previewMaxDimension -Quality $previewQuality
             [System.IO.File]::WriteAllBytes($cacheFile, $bytes)
+            Limit-PreviewCache
         }
         return @{
-            bytes = [System.IO.File]::ReadAllBytes($cacheFile)
+            bytes = $bytes
             contentType = 'image/jpeg'
         }
     }
