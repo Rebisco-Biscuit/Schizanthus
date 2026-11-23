@@ -23,15 +23,18 @@ To use another folder or port:
 .\server.ps1 -PhotoDirectory 'D:\Photos' -Port 8765
 ```
 
+Converted HEIC/TIFF previews are capped at 512 MB by default (oldest evicted first). Change it with `-PreviewCacheMB 1024`.
+
 Stop the server with Ctrl+C.
 
 ## Performance changes
 
-- Thumbnails are generated once and stored in `.photo-cache\thumbs`.
-- HEIC, HEIF and TIFF previews are converted once and stored in `.photo-cache\previews`.
-- Extracted EXIF metadata is cached in `.photo-cache\metadata`.
-- Cache names include file size and last-write timestamp, so changed source files get new cache entries.
-- The browser caches photo details during the current session, aborts stale detail requests, and preloads adjacent previews.
+- Thumbnails (480px) are generated once and stored in `.photo-cache\thumbs`. Images are decoded straight at thumbnail size instead of at full resolution.
+- HEIC, HEIF and TIFF previews are converted once to 2560px JPEGs (roughly a third of the old 4096px size) and stored in `.photo-cache\previews`, within the size cap above.
+- EXIF metadata is read without decoding the image pixels and cached in `.photo-cache\metadata`.
+- Cache names are based on the file name, size and last-write time, so adding photos doesn't invalidate the cache. Entries for deleted or changed photos are cleaned up when the server starts.
+- In the viewer, the cached thumbnail shows instantly while the full preview loads, and the next/previous photos are preloaded only after the current one finishes.
+- The map library is only downloaded when you open a photo that has GPS data.
 
 The first visit to a photo may still take time because its thumbnail or metadata has to be generated. Later visits reuse the cache.
 
