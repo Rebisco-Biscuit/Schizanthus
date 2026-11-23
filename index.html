@@ -480,6 +480,29 @@
       showPreview(photo, index);
       loadDetails(photo, index);
       if (opening) $('#close').focus();
+
+      // Keep the URL in sync so the back button closes the viewer and photos can be linked to.
+      const hash = `#photo-${photo.id}`;
+      if (location.hash !== hash) {
+        if (opening && !history.state?.viewer) history.pushState({ viewer: true }, '', hash);
+        else history.replaceState(history.state, '', hash);
+      }
+    }
+
+    function requestClose() {
+      if (history.state?.viewer) history.back(); // popstate does the actual closing
+      else { history.replaceState(null, '', location.pathname + location.search); closePhoto(); }
+    }
+
+    window.addEventListener('popstate', () => {
+      const index = indexFromHash();
+      if (index >= 0) openPhoto(index);
+      else if (!viewer.hidden) closePhoto();
+    });
+
+    function indexFromHash() {
+      const match = location.hash.match(/^#photo-(\d+)$/);
+      return match ? photos.findIndex(photo => photo.id === Number(match[1])) : -1;
     }
 
     function closePhoto() {
@@ -508,13 +531,13 @@
     }
     try { if (localStorage.getItem('info-visible') === '0') setInfoVisible(false); } catch { }
 
-    $('#close').addEventListener('click', closePhoto);
+    $('#close').addEventListener('click', requestClose);
     $('#previous').addEventListener('click', () => step(-1));
     $('#next').addEventListener('click', () => step(1));
     infoToggle.addEventListener('click', () => setInfoVisible(viewer.classList.contains('info-hidden')));
     document.addEventListener('keydown', event => {
       if (viewer.hidden || event.altKey || event.ctrlKey || event.metaKey) return;
-      if (event.key === 'Escape') closePhoto();
+      if (event.key === 'Escape') requestClose();
       else if (event.key === 'ArrowLeft') step(-1);
       else if (event.key === 'ArrowRight') step(1);
       else if (event.key === 'i' || event.key === 'I') setInfoVisible(viewer.classList.contains('info-hidden'));
@@ -605,6 +628,8 @@
           return;
         }
         renderLibrary();
+        const linked = indexFromHash();
+        if (linked >= 0) openPhoto(linked);
       } catch (error) {
         count.textContent = 'Unable to load';
         message.textContent = error.message;
